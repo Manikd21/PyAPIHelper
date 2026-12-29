@@ -1,18 +1,12 @@
-"""API with Swagger docs. Run: pip install flask && python examples/flask_docs.py
+"""API with automatic Swagger docs. Run: pip install flask && python examples/flask_docs.py
 
 Then open http://127.0.0.1:5000/docs
 """
 
-from flask import Flask, request
+from flask import Flask
 
-from pyapihelper import (
-    APIDocs,
-    APIError,
-    Field,
-    RequestValidator,
-    ResponseBuilder,
-    handle_error,
-)
+from pyapihelper import APIDocs, Field, RequestValidator, ResponseBuilder
+from pyapihelper.contrib.flask import init_app, json_response, validate_body
 
 order_validator = RequestValidator(
     {
@@ -32,31 +26,15 @@ order_validator = RequestValidator(
     }
 )
 
-docs = APIDocs("Orders API", "1.0.0")
-docs.add("post", "/orders", summary="Create an order", request=order_validator, status_code=201)
-
 app = Flask(__name__)
-
-
-@app.errorhandler(APIError)
-def on_api_error(error):
-    return handle_error(error)
+init_app(app, docs=APIDocs("Orders API", "1.0.0"))
 
 
 @app.post("/orders")
-def create_order():
-    data = order_validator.validate(request.get_json(silent=True))
-    return ResponseBuilder.created(data), 201
-
-
-@app.get("/openapi.json")
-def openapi_json():
-    return docs.to_dict()
-
-
-@app.get("/docs")
-def swagger_ui():
-    return docs.swagger_ui_html("/openapi.json")
+@validate_body(order_validator, status_code=201)
+def create_order(data):
+    """Create an order"""
+    return json_response(ResponseBuilder.created(data))
 
 
 if __name__ == "__main__":

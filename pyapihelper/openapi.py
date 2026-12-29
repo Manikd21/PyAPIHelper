@@ -1,13 +1,15 @@
-"""Generate OpenAPI 3.0 documentation from request validators.
+"""Generate OpenAPI 3.1 documentation from validators and Pydantic models.
 
-Routes are registered with ``APIDocs.add``; nothing is discovered from a web
-framework, so this works with any of them.
+``APIDocs.add`` registers a route by hand and works with any framework. The
+adapters also read routes from the application.
 """
 
 import html
 import json
 import re
-from typing import Any, Dict, Iterable, Optional
+from datetime import date, datetime
+from typing import Any, Dict, Iterable, List, Optional
+from uuid import UUID
 
 from .json_utils import to_json
 from .status import StatusManager
@@ -21,13 +23,14 @@ _TYPES = {
     list: "array",
     dict: "object",
 }
+_FORMATS = {date: "date", datetime: "date-time", UUID: "uuid"}
 _LENGTH_KEYS = {
     str: ("minLength", "maxLength"),
     list: ("minItems", "maxItems"),
     dict: ("minProperties", "maxProperties"),
 }
 # Matches {id}, <id> and <int:id>.
-_PATH_PARAM = re.compile(r"\{(\w+)\}|<(?:(\w+):)?(\w+)>")
+_PATH_PARAM = re.compile(r"\{(\w+)\}|<(?:(\w+)(?:\([^)]*\))?:)?(\w+)>")
 _SWAGGER_UI = "https://unpkg.com/swagger-ui-dist@5"
 
 
@@ -50,6 +53,8 @@ def field_schema(field: Field, strict: bool = False) -> Dict[str, Any]:
         schema = _object_schema(field.schema, strict)
     elif field.type in _TYPES:
         schema = {"type": _TYPES[field.type]}
+    elif field.type in _FORMATS:
+        schema = {"type": "string", "format": _FORMATS[field.type]}
     else:
         schema = {}
 
@@ -63,10 +68,13 @@ def field_schema(field: Field, strict: bool = False) -> Dict[str, Any]:
             schema[min_key] = field.min_length
         if field.max_length is not None:
             schema[max_key] = field.max_length
-    if field.min_value is not None:
-        schema["minimum"] = field.min_value
-    if field.max_value is not None:
-        schema["maximum"] = field.max_value
+    if field.type in (int, float):
+        if field.min_value is not None:
+            schema["minimum"] = field.min_value
+        if field.max_value is not None:
+            schema["maximum"] = field.max_value
+    if field.has_default and not callable(field.default):
+        schema["default"] = field.default
     if field.pattern is not None:
         # Validation matches the whole value, so the documented pattern is anchored.
         schema["pattern"] = f"^(?:{field.pattern.pattern})$"
@@ -74,9 +82,73 @@ def field_schema(field: Field, strict: bool = False) -> Dict[str, Any]:
         schema["format"] = "email"
     if field.choices is not None:
         schema["enum"] = field.choices + ([None] if field.nullable else [])
-    if field.nullable:
-        schema["nullable"] = True
+    if field.nullable and "type" in schema:
+        schema["type"] = [schema["type"], "null"]
     return schema
+
+
+def _rename_refs(node: Any, names: Dict[str, str]) -> Any:
+    if isinstance(node, dict):
+        return {
+            key: "#/components/schemas/" + names[value.rsplit("/", 1)[1]]
+            if key == "$ref" and str(value).startswith("#/$defs/")
+            else _rename_refs(value, names)
+            for key, value in node.items()
+        }
+    if isinstance(node, list):
+        return [_rename_refs(item, names) for item in node]
+    return node
+
+
+def hoist_definitions(
+    schema: Dict[str, Any], components: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Move a schema's ``$defs`` into ``components`` and fix the references.
+
+    A different schema that already uses a name keeps it; the new one is numbered.
+    """
+    schema = dict(schema)
+    definitions = schema.pop("$defs", {})
+    names = {name: name for name in definitions}
+    while True:
+        renamed = {n: _rename_refs(d, names) for n, d in definitions.items()}
+        clash = [
+            n for n in definitions
+            if names[n] in components and components[names[n]] != renamed[n]
+        ]
+        if not clash:
+            break
+        for name in clash:
+            number = 2
+            while f"{name}_{number}" in components:
+                if components[f"{name}_{number}"] == renamed[name]:
+                    break
+                number += 1
+            names[name] = f"{name}_{number}"
+    for name, definition in renamed.items():
+        components[names[name]] = definition
+    result: Dict[str, Any] = _rename_refs(schema, names)
+    return result
+
+
+def body_schema(validator: Any, components: Dict[str, Any]) -> Dict[str, Any]:
+    """Describe a ``RequestValidator`` or a Pydantic model."""
+    if isinstance(validator, RequestValidator):
+        return _object_schema(validator.schema, validator.strict)
+    return hoist_definitions(validator.model_json_schema(), components)
+
+
+def query_parameters(
+    validator: Any, components: Dict[str, Any]
+) -> List[Dict[str, Any]]:
+    schema = body_schema(validator, components)
+    if "$ref" in schema:  # a Pydantic model that refers to itself
+        schema = components[schema["$ref"].rsplit("/", 1)[1]]
+    required = schema.get("required", [])
+    return [
+        {"name": name, "in": "query", "required": name in required, "schema": prop}
+        for name, prop in schema.get("properties", {}).items()
+    ]
 
 
 def _json_content(schema: Dict[str, Any]) -> Dict[str, Any]:
@@ -108,6 +180,20 @@ class APIDocs:
         self.version = version
         self.description = description
         self._paths: Dict[str, Dict[str, Any]] = {}
+        self._schemas: Dict[str, Any] = {}
+
+    def copy(self) -> "APIDocs":
+        """A copy that can be extended without changing this one."""
+        other = APIDocs(self.title, self.version, self.description)
+        other._paths = {path: dict(ops) for path, ops in self._paths.items()}
+        other._schemas = dict(self._schemas)
+        return other
+
+    def has(self, path: str, method: Optional[str] = None) -> bool:
+        operations = self._paths.get(_PATH_PARAM.sub(
+            lambda m: "{" + (m.group(1) or m.group(3)) + "}", path
+        ), {})
+        return bool(operations) if method is None else method.lower() in operations
 
     def add(
         self,
@@ -115,12 +201,16 @@ class APIDocs:
         path: str,
         *,
         summary: str = "",
-        request: Optional[RequestValidator] = None,
+        request: Any = None,
         status_code: int = 200,
         paginated: bool = False,
+        query: Any = None,
         errors: Iterable[int] = (),
     ) -> None:
-        """Describe one route. ``errors`` lists extra statuses, such as 404."""
+        """Describe one route. ``request`` and ``query`` take a
+        ``RequestValidator`` or a Pydantic model. ``errors`` lists extra
+        statuses, such as 404.
+        """
         parameters = []
 
         def replace(match: "re.Match[str]") -> str:
@@ -138,6 +228,13 @@ class APIDocs:
                 schema = {"type": "integer", "minimum": 1, "default": default}
                 parameters.append({"name": name, "in": "query", "schema": schema})
 
+        if query is not None:
+            described = query_parameters(query, self._schemas)
+            names = {p["name"] for p in described}
+            parameters = [
+                p for p in parameters if p["in"] != "query" or p["name"] not in names
+            ] + described
+
         responses = {
             str(status_code): {
                 "description": StatusManager.phrase(status_code),
@@ -145,7 +242,7 @@ class APIDocs:
             }
         }
         error_codes = set(errors) | {500}
-        if request is not None or paginated:
+        if request is not None or query is not None or paginated:
             error_codes.add(422)
         for code in sorted(error_codes):
             responses[str(code)] = {
@@ -159,7 +256,7 @@ class APIDocs:
         if parameters:
             operation["parameters"] = parameters
         if request is not None:
-            schema = _object_schema(request.schema, request.strict)
+            schema = body_schema(request, self._schemas)
             operation["requestBody"] = {
                 "required": True,
                 "content": _json_content(schema),
@@ -171,7 +268,11 @@ class APIDocs:
         info = {"title": self.title, "version": self.version}
         if self.description:
             info["description"] = self.description
-        document = {"openapi": "3.0.3", "info": info, "paths": self._paths}
+        document: Dict[str, Any] = {
+            "openapi": "3.1.0", "info": info, "paths": self._paths
+        }
+        if self._schemas:
+            document["components"] = {"schemas": self._schemas}
         result: Dict[str, Any] = json.loads(to_json(document))
         return result
 

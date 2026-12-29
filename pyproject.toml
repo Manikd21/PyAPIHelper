@@ -22,14 +22,17 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-cov", "mypy", "flask", "openapi-spec-validator", "build", "twine"]
+flask = ["flask>=2.2"]
+django = ["django>=4.2"]
+fastapi = ["fastapi>=0.100"]
+dev = ["pytest", "pytest-cov", "mypy", "flask", "django", "fastapi", "httpx", "openapi-spec-validator", "pydantic>=2", "psycopg[binary]", "build", "twine"]
 
 [project.urls]
 Repository = "https://github.com/Manikd21/PyAPIHelper"
 Issues = "https://github.com/Manikd21/PyAPIHelper/issues"
 
 [tool.setuptools]
-packages = ["pyapihelper"]
+packages = ["pyapihelper", "pyapihelper.contrib"]
 
 [tool.setuptools.package-data]
 pyapihelper = ["py.typed"]
@@ -43,6 +46,10 @@ testpaths = ["tests"]
 [tool.mypy]
 files = ["pyapihelper"]
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["django.*"]
+ignore_missing_imports = true
 
 [tool.coverage.run]
 source = ["pyapihelper"]
