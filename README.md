@@ -1,4 +1,15 @@
+<p align="center">
+  <img src="assets/logo.svg" width="140" alt="MM Innovations logo">
+</p>
+
+<p align="center">
+  <strong>MM INNOVATIONS</strong><br>
+  Building simple. Innovative software.
+</p>
+
 # PyAPIHelper
+
+**One Core. Every Framework.** The first open-source product from MM Innovations.
 
 A lightweight Python library for common API tasks. It has no dependencies and
 works with Flask, FastAPI, Django or plain Python. Requires Python 3.9+.

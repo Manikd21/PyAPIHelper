@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" role="img" aria-label="MM Innovations logo">
+  <rect width="200" height="200" rx="36" fill="#050608"/>
+  <!-- Two Ms that share their middle stem: the teal "one core" -->
+  <g fill="#ffffff">
+    <path d="M32 146 V54 L66 86 L91 62.5 V86 L66 109.5 L50 94.5 V146 Z"/>
+    <path d="M168 146 V54 L134 86 L109 62.5 V86 L134 109.5 L150 94.5 V146 Z"/>
+  </g>
+  <path d="M91 62.5 L100 54 L109 62.5 V146 L100 158 L91 146 Z" fill="#2dd4bf"/>
+</svg>
