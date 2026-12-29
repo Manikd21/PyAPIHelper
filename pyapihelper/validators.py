@@ -7,6 +7,8 @@ from typing import Any, Callable, Dict, Iterable, Mapping, Optional
 from .exceptions import ValidationError
 
 _EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+# Stops a huge invalid list from producing an equally huge error response.
+_MAX_ERRORS = 100
 
 
 def is_email(value: Any) -> bool:
@@ -24,6 +26,9 @@ class Field:
 
     ``validator`` is a function that receives the value and returns an error
     message, or None if the value is acceptable.
+
+    For a nested object use ``Field(dict, schema={...})``. For a list use
+    ``Field(list, items=Field(...))``.
     """
 
     def __init__(
@@ -40,7 +45,15 @@ class Field:
         pattern: Optional[str] = None,
         email: bool = False,
         validator: Optional[Callable[[Any], Optional[str]]] = None,
+        schema: Optional[Mapping[str, "Field"]] = None,
+        items: Optional["Field"] = None,
     ) -> None:
+        if schema is not None and type is not dict:
+            raise ValueError("schema can only be used with Field(dict)")
+        if items is not None and type is not list:
+            raise ValueError("items can only be used with Field(list)")
+        self.schema = None if schema is None else dict(schema)
+        self.items = items
         self.type = type
         self.required = required
         self.nullable = nullable
@@ -61,8 +74,8 @@ class Field:
             return isinstance(value, (int, float))
         return isinstance(value, self.type)
 
-    def check(self, value: Any) -> Optional[str]:
-        """Return an error message for ``value``, or None if it is valid."""
+    def _check_rules(self, value: Any) -> Optional[str]:
+        """Check this value itself, not what is inside it."""
         if value is None:
             return None if self.nullable else "must not be null"
         if not self._type_matches(value):
@@ -84,9 +97,73 @@ class Field:
             return "has an invalid format"
         if self.email and not is_email(value):
             return "must be a valid email address"
-        if self.validator is not None:
-            return self.validator(value)
         return None
+
+    def _validate(
+        self, value: Any, path: str, errors: Dict[str, str], strict: bool
+    ) -> Any:
+        """Return the cleaned value and add any problems to ``errors``."""
+        message = self._check_rules(value)
+        if message:
+            errors[path] = message
+            return value
+        if value is None:
+            return value
+
+        errors_before = len(errors)
+        if self.schema is not None:
+            value = _validate_object(self.schema, value, f"{path}.", errors, strict)
+        elif self.items is not None:
+            cleaned = []
+            for index, item in enumerate(value):
+                if len(errors) >= _MAX_ERRORS:
+                    break
+                cleaned.append(
+                    self.items._validate(item, f"{path}[{index}]", errors, strict)
+                )
+            value = cleaned
+
+        # A custom validator only sees values whose contents are already valid.
+        if self.validator is not None and len(errors) == errors_before:
+            message = self.validator(value)
+            if message:
+                errors[path] = message
+        return value
+
+    def check(self, value: Any) -> Optional[str]:
+        """Return the first error message for ``value``, or None if it is valid."""
+        errors: Dict[str, str] = {}
+        self._validate(value, "", errors, False)
+        for path, message in errors.items():
+            return f"{path.lstrip('.')}: {message}" if path else message
+        return None
+
+
+def _validate_object(
+    schema: Mapping[str, Field],
+    data: Mapping[str, Any],
+    prefix: str,
+    errors: Dict[str, str],
+    strict: bool,
+) -> Dict[str, Any]:
+    cleaned: Dict[str, Any] = {}
+    for name, field in schema.items():
+        if len(errors) >= _MAX_ERRORS:
+            return cleaned
+        if name in data:
+            cleaned[name] = field._validate(data[name], prefix + name, errors, strict)
+        elif field.required:
+            errors[prefix + name] = "is required"
+
+    if strict:
+        for name in data:
+            if len(errors) >= _MAX_ERRORS:
+                break
+            if name not in schema:
+                errors[f"{prefix}{name}"] = "is not an allowed field"
+    return cleaned
+
+
 
 
 class RequestValidator:
@@ -103,30 +180,14 @@ class RequestValidator:
     def validate(self, data: Any) -> Dict[str, Any]:
         """Return the validated fields, or raise ``ValidationError``.
 
-        The error's ``details`` maps each failing field to a message.
+        The error's ``details`` maps each failing field to a message. Nested
+        fields are named like ``address.city`` or ``items[0].price``.
         """
         if not isinstance(data, Mapping):
             raise ValidationError("Request body must be a JSON object")
 
-        cleaned: Dict[str, Any] = {}
         errors: Dict[str, str] = {}
-
-        for name, field in self.schema.items():
-            if name not in data:
-                if field.required:
-                    errors[name] = "is required"
-                continue
-            message = field.check(data[name])
-            if message:
-                errors[name] = message
-            else:
-                cleaned[name] = data[name]
-
-        if self.strict:
-            for name in data:
-                if name not in self.schema:
-                    errors[name] = "is not an allowed field"
-
+        cleaned = _validate_object(self.schema, data, "", errors, self.strict)
         if errors:
             raise ValidationError(details=errors)
         return cleaned

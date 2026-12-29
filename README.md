@@ -20,6 +20,7 @@ pip install git+https://github.com/Manikd21/PyAPIHelper.git
 | Status Manager | `StatusManager` |
 | Pagination | `paginate()`, `get_page_params()`, `build_meta()` |
 | API Logger | `APILogger` |
+| API Docs | `APIDocs` (OpenAPI and Swagger UI) |
 
 ## Responses
 
@@ -54,6 +55,40 @@ except Exception as error:
 `body["error"]["details"]` lists every failing field. Fields not in the schema
 are dropped, or rejected with `strict=True`. Exceptions that are not an
 `APIError` become a generic 500 so internal details are not exposed.
+
+## Nested data
+
+```python
+validator = RequestValidator({
+    "address": Field(dict, schema={"city": Field(str)}),
+    "items": Field(list, max_length=50, items=Field(dict, schema={
+        "quantity": Field(int, min_value=1),
+    })),
+})
+```
+
+Errors name the exact value, such as `address.city` or `items[0].quantity`.
+At most 100 errors are reported. Set `max_length` on lists from untrusted
+clients.
+
+## API docs
+
+```python
+from pyapihelper import APIDocs
+
+docs = APIDocs("Orders API", "1.0.0")
+docs.add("post", "/orders", request=validator, status_code=201)
+docs.add("get", "/orders/<int:order_id>", errors=[404])
+docs.add("get", "/orders", paginated=True)
+
+docs.to_dict()           # serve as /openapi.json
+docs.swagger_ui_html()   # serve as /docs
+```
+
+Each route is registered by hand with `add()`. Custom `validator` functions do
+not appear in the docs. The Swagger UI page loads its files from unpkg.com, so
+do not serve it where third-party scripts are not allowed. See
+`examples/flask_docs.py` for a runnable app.
 
 ## Pagination
 

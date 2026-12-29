@@ -22,7 +22,7 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-cov", "mypy", "flask", "build", "twine"]
+dev = ["pytest", "pytest-cov", "mypy", "flask", "openapi-spec-validator", "build", "twine"]
 
 [project.urls]
 Repository = "https://github.com/Manikd21/PyAPIHelper"
