@@ -68,7 +68,6 @@ envelope for FastAPI, Flask and Django.
 ## Where we are weaker
 
 - **New library.** No known users and no production history.
-- **Not on PyPI yet.** Install is from GitHub.
 - **Validation** is less capable than Pydantic unless you pass a Pydantic model.
 - **API docs** show request fields well but not the fields of response data.
   FastAPI does this better.
@@ -102,9 +101,9 @@ envelope for FastAPI, Flask and Django.
 | Frameworks tested | Flask, Django, FastAPI |
 | Databases tested | SQLite and PostgreSQL 16 (pagination) |
 | Published on GitHub | 0.8.0 |
-| Published on PyPI | No |
+| Published on PyPI | 0.8.0 |
 
-Next steps: try it in one real project, publish to TestPyPI, then to PyPI.
+Next steps: try it in one real project, collect feedback.
 
 ## How this comparison was made
 

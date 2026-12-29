@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" width="140" alt="MM Innovations logo">
+  <img src="https://raw.githubusercontent.com/Manikd21/PyAPIHelper/main/assets/logo.svg" width="140" alt="MM Innovations logo">
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@ works with Flask, FastAPI, Django or plain Python. Requires Python 3.9+.
 ## Installation
 
 ```bash
-pip install git+https://github.com/Manikd21/PyAPIHelper.git
+pip install pyapihelper
 ```
 
 The core has no dependencies. The adapters below use the Flask, Django or
